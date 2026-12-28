@@ -11,5 +11,7 @@ const r = await fetch('https://send.monobank.ua/api/handler', {
   body: JSON.stringify({ c: 'hello', clientId: id, referer: '', Pc }), signal: AbortSignal.timeout(20000)
 });
 const j = await r.json();
-if (!Number.isFinite(j.jarAmount)) throw new Error('Unexpected answer from monobank, status ' + r.status);
-console.log(JSON.stringify({ jar: id, longId: j.extJarId, amount: j.jarAmount, goal: j.jarGoal || 0, closed: j.jarStatus !== 'ACTIVE', at: Date.now() }));
+// An empty Jar comes without jarAmount
+const amount = j.jarAmount ?? 0;
+if (j.clientType !== 'jar' || !j.extJarId || !Number.isFinite(amount)) throw new Error('Unexpected answer from monobank, status ' + r.status);
+console.log(JSON.stringify({ jar: id, longId: j.extJarId, amount, goal: j.jarGoal || 0, closed: j.jarStatus !== 'ACTIVE', at: Date.now() }));
