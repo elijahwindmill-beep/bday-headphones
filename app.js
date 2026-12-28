@@ -6,9 +6,9 @@
   // Local previews only: ?demo=<saved>&goal=<goal>, ?fail
   const demo = q.has('demo');
   const jarUrl = /^https:\/\/send\.monobank\.ua\/jar\/\w+$/.test(cfg.jarUrl || '') ? cfg.jarUrl : '';
-  const jarId = /^\w{20,}$/.test(cfg.jarId || '') ? cfg.jarId : '';
-  const POLL = 90_000; // monobank allows about one read a minute
-  const KEY = 'jar:' + jarId;
+  const jar = jarUrl.split('/').pop();
+  const POLL = 120_000;
+  const KEY = 'jar:' + jar;
 
   // 5x7 dot figures
   const G = {0:'0e11131519110e',1:'040c040404040e',2:'0e11010204081f',3:'1f02040201110e',4:'02060a121f0202',5:'1f101e0101110e',6:'0608101e11110e',7:'1f010204080808',8:'0e11110e11110e',9:'0e11110f01020c','₴':'0e11021f08110e','-':'0000001f000000'};
@@ -57,26 +57,35 @@
   };
   const saved = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
 
-  let last = 0;
+  const get = async url => {
+    if (q.has('fail')) throw 0;
+    const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout?.(12_000) });
+    if (!r.ok) throw r.status;
+    return r.json();
+  };
+  let last = 0, best = null, longId = '';
+  function keep(d) {
+    if (!Number.isFinite(d?.amount) || !(d.at > (best?.at || 0))) return;
+    best = d;
+    try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {}
+    show(d, 'Оновлено ' + time(d.at));
+  }
   async function refresh() {
     last = Date.now();
+    // 1. The amount GitHub reads on a schedule: always there, up to a few minutes old
     try {
-      if (q.has('fail')) throw 0;
-      const r = await fetch('https://api.monobank.ua/bank/jar/' + jarId, { cache: 'no-store', signal: AbortSignal.timeout?.(12_000) });
-      if (!r.ok) throw r.status;
-      const j = await r.json();
-      const amount = j.amount ?? j.jarAmount, goal = j.goal ?? j.jarGoal ?? 0;
-      if (!Number.isFinite(amount)) throw 'format';
-      const d = { amount, goal, closed: j.closed === true || !!j.closedAt, at: Date.now() };
-      try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {}
-      show(d, 'Оновлено ' + time(d.at));
-    } catch {
-      const d = saved();
-      if (d) show(d, 'Оновлено ' + time(d.at));
-      else {
-        drawSum('---', 'Сума зараз недоступна');
-        $('note').textContent = 'Суму видно на сторінці банки. Тут спробую ще раз за хвилину.';
-      }
+      const d = await get(cfg.status + '?t=' + Math.floor(last / 60_000));
+      if (d.jar === jar) { longId = d.longId; keep(d); }
+    } catch {}
+    // 2. Straight from monobank: this minute's amount, but it often answers "too many requests"
+    if (longId) try {
+      const j = await get('https://api.monobank.ua/bank/jar/' + longId);
+      const goal = j.goal ?? j.jarGoal ?? best?.goal ?? 0;
+      keep({ amount: j.amount ?? j.jarAmount, goal, closed: j.closed === true || !!j.closedAt, at: Date.now() });
+    } catch {}
+    if (!best) {
+      drawSum('---', 'Сума зараз недоступна');
+      $('note').textContent = 'Суму видно на сторінці банки. Тут спробую ще раз за кілька хвилин.';
     }
   }
 
@@ -102,12 +111,9 @@
   } else {
     link();
     drawSum('---', 'Сума завантажується');
-    const d = saved();
-    if (d) show(d, 'Оновлено ' + time(d.at));
-    if (jarId) {
-      refresh();
-      setInterval(() => { if (!document.hidden) refresh(); }, POLL);
-      document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - last > 60_000) refresh(); });
-    } else $('note').textContent = 'Суму видно на сторінці банки.';
+    keep(saved());
+    refresh();
+    setInterval(() => { if (!document.hidden) refresh(); }, POLL);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - last > 60_000) refresh(); });
   }
 })();

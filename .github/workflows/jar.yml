@@ -1,0 +1,30 @@
+name: Jar amount
+on:
+  schedule: [{ cron: '3/10 * * * *' }]
+  push: { branches: [main], paths: [config.js, tools/jar.mjs, .github/workflows/jar.yml] }
+  workflow_dispatch:
+    inputs:
+      test_jar: { description: 'Only print this Jar (short id), save nothing', required: false }
+permissions: { contents: write }
+concurrency: { group: jar }
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the Jar
+        env: { TEST_JAR: '${{ inputs.test_jar }}' }
+        run: |
+          mkdir -p "$RUNNER_TEMP/live"
+          node tools/jar.mjs $TEST_JAR | tee "$RUNNER_TEMP/live/status.json"
+      - name: Save it to the "live" branch
+        if: ${{ !inputs.test_jar }}
+        run: |
+          cd "$RUNNER_TEMP/live"
+          [ -s status.json ] || exit 0
+          git init -q -b live
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add status.json && git commit -qm "Jar amount"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" live
